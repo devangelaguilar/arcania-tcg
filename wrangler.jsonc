@@ -1,8 +1,17 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "arcania",
+  "main": "src/worker.js",
   "compatibility_date": "2025-09-01",
-  "assets": {
-    "directory": "."
-  }
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "arcania-db", "database_id": "15a8e9a1-2d93-4d6f-910e-d29066c36394", "migrations_dir": "migrations" }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "LOBBY", "class_name": "Lobby" },
+      { "name": "MATCH", "class_name": "Match" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lobby", "Match"] }],
+  "observability": { "enabled": true }
 }
