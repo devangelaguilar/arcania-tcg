@@ -1,3 +1,9 @@
 wrangler.jsonc
 .assetsignore
 .wrangler
+
+.git/
+.git/**
+.gitignore
+.wrangler/**
+node_modules/**
