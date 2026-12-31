@@ -1,6 +1,8 @@
 /* ARCANIA TCG — Service Worker (cache offline) */
-const CACHE = 'arcania-v1';
+const CACHE = 'arcania-v2';
 const ASSETS = [
+  './theme.css',
+  ...Array.from({length:10}, (_,i)=>'./art/a'+i+'.webp'),
   './',
   './index.html',
   './manifest.webmanifest',
