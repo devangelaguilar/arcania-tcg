@@ -23,6 +23,7 @@ export function norm(d){
  delete s.deck;
  s.stats=Object.assign({packs:0,wins:0,losses:0,leg:0},s.stats);
  for(const [k,v] of Object.entries({packs:{},var:{},skin:{},camp:{},pages:{},hist:[],draft:null,surv:null,best:0,pity:0,daily:{d:'',n:0},mis:{d:'',w:'',day:[],week:[]},ev:{},avatar:'ignar',title:''}))if(s[k]==null)s[k]=v;
+ for(const k of Object.keys(s.collection))if(!CARD[k])delete s.collection[k];
  if(!s.decks[s.cur])s.cur=0;
  return s;
 }
@@ -31,6 +32,8 @@ export function save(quiet){try{localStorage.setItem(KEY,JSON.stringify(S));}cat
 export function replace(d){S=norm(d);missions();save(true);}
 
 export const owned=i=>S.collection[i]||0;
+/* Cartas que cuentan para el álbum: las activas y las retiradas que ya tengas. */
+export const all=()=>CARDS.filter(c=>!c.off||owned(c.id));
 export const unique=()=>CARDS.filter(c=>owned(c.id)).length;
 export const level=()=>Math.floor(S.xp/100)+1;
 export const deck=()=>S.decks[S.cur];
@@ -61,7 +64,7 @@ export const VAR={h:'Holográfica',g:'Dorada',a:'Alterna'};
 export function rollPack(key,el){
  const P=PACKS[key],res=[];
  const roll=w=>{let r=Math.random()*w.reduce((a,b)=>a+b,0);for(let i=0;i<4;i++){r-=w[i];if(r<=0)return i;}return 0;};
- const pick=r=>any(CARDS.filter(c=>c.rar===r&&(!el||c.el===el)));
+ const on=CARDS.filter(c=>!c.off),pick=r=>{for(const f of [c=>c.rar===r&&(!el||c.el===el),c=>c.rar===r,()=>true]){const l=on.filter(f);if(l.length)return any(l);}return CARDS[0];};
  for(let i=0;i<5;i++)res.push(pick(roll(P.w)));
  const up=r=>{if(Math.max(...res.map(c=>c.rar))<r){const lo=Math.min(...res.map(c=>c.rar));res[res.findIndex(c=>c.rar===lo)]=pick(r);}};
  up(P.g);if(S.pity+1>=PITY)up(3);
@@ -108,7 +111,7 @@ export const EVR=[{c:150,x:40},{p:'premium',x:40},{c:200,e:60,x:40},{p:'epico',x
 
 export const TITLES=[
  ['Aprendiz','Empieza tu aventura',()=>true],['Duelista','Gana 5 combates',()=>S.stats.wins>=5],['Gladiador','Gana 25 combates',()=>S.stats.wins>=25],['Leyenda Viva','Gana 100 combates',()=>S.stats.wins>=100],
- ['Coleccionista','Consigue 60 cartas distintas',()=>unique()>=60],['Archivista','Completa las 120 cartas',()=>unique()>=120],['Señor de Dragones','Consigue a Ignarion',()=>owned('ignarion')>0],
+ ['Coleccionista','Consigue 60 cartas distintas',()=>unique()>=60],['Archivista','Completa el álbum',()=>unique()>=all().length],['Señor de Dragones','Consigue a Ignarion',()=>owned('ignarion')>0],
  ['Explorador','Completa la primera región',()=>!!S.camp[3]],['Salvador de Arcania','Completa la campaña',()=>!!S.camp[19]],['Superviviente','Supera 8 rondas de Supervivencia',()=>S.best>=8],
  ['Constante','Racha de 7 días',()=>S.stats.streak7||daily().streak>=7],['Forjador','Alcanza el nivel 20',()=>level()>=20]
 ];

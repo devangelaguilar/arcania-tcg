@@ -1,8 +1,14 @@
 import {DurableObject} from 'cloudflare:workers';
-import {HERO,HEROES,deckError} from '../public/js/data.js';
+import {CARD,HERO,HEROES,deckError,applyEdits} from '../public/js/data.js';
 import {newGame,apply,think,view,viewEvents,aiDeck} from '../public/js/engine.js';
 
 const TURN=75e3;
+/* Ediciones del Taller: se releen como mucho cada 20 s, o al momento con force. */
+let edits={},read=0;
+export async function syncCards(env,force){
+ if(force||Date.now()-read>20e3){const r=await env.DB.prepare('SELECT id,data FROM cards').all();edits={};for(const x of r.results)if(Object.hasOwn(CARD,x.id))edits[x.id]=JSON.parse(x.data);applyEdits(edits);read=Date.now();}
+ return edits;
+}
 /* Mazo y héroe salen del guardado en la nube, no de lo que diga el cliente al conectarse. */
 export async function loadPlayer(env,uid){
  const u=await env.DB.prepare('SELECT u.id,u.name,u.avatar,u.rating,s.data FROM users u LEFT JOIN saves s ON s.uid=u.id WHERE u.id=?').bind(uid).first();
@@ -24,7 +30,7 @@ export class Lobby extends DurableObject{
   return new Response(null,{status:101,webSocket:c});
  }
  async webSocketMessage(ws,msg){
-  let m;try{m=JSON.parse(msg);}catch{return;}
+  await syncCards(this.env);let m;try{m=JSON.parse(msg);}catch{return;}
   const a=ws.deserializeAttachment();
   if(m.a==='leave'){ws.serializeAttachment({...a,q:false});return;}
   if(m.a!=='queue'&&m.a!=='bot')return;
@@ -49,7 +55,7 @@ export class Lobby extends DurableObject{
 }
 
 export class Match extends DurableObject{
- async load(){return this.m||(this.m=await this.ctx.storage.get('m'));}
+ async load(){await syncCards(this.env);return this.m||(this.m=await this.ctx.storage.get('m'));}
  async keep(){await this.ctx.storage.put('m',this.m);}
  async init(id,mode,ps){
   if(await this.load())return;

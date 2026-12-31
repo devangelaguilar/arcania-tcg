@@ -1,0 +1,3 @@
+imagen,nombre,elemento,tipo,coste,rareza,atq,def,pv,habilidades,formato,texto
+#ejemplo-dragon.png,Dragón de Ejemplo,Fuego,Criatura,6,Épica,6,2,6,Provocación|Robo de vida,,Esta fila empieza con # y el juego la ignora
+#ejemplo-rayo.png,Rayo de Ejemplo,Electro,Hechizo,2,Común,,,,,,Los efectos se eligen en el Taller

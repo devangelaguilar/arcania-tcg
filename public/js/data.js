@@ -1,3 +1,4 @@
+import CUSTOM from './custom.js';
 export const ELEMENTS={
   'Fuego':{hue:14,icon:'<path d="M12 3c1.4 2.4 4 4.1 4 7a4 4 0 1 1-8 0c0-1.2.5-2.2 1.2-3.2C9.8 8 10 9.1 11 9.2c-.4-2.1.1-4.4 1-6.2z"/>'},
   'Agua':{hue:208,icon:'<path d="M12 3s5 5.3 5 9a5 5 0 1 1-10 0c0-3.7 5-9 5-9z"/>'},
@@ -156,7 +157,34 @@ export const CARDS=[...BASE];
 for(const el in NEW)NEW[el].forEach(k=>CARDS.push({el,...k}));
 /* En las cartas originales con efecto, la descripción era el propio texto de reglas. */
 CARDS.forEach(k=>{if(k.fx&&/Inflige|daño|invocarl|Restauras/.test(k.desc))k.desc='';});
+CUSTOM.forEach(k=>CARDS.push({...k}));
 export const CARD={};CARDS.forEach(k=>CARD[k.id]=k);
+/* ---------- edición desde el Taller ----------
+   Los cambios se guardan en el servidor y se aplican encima de estos datos, iguales para todos. */
+const ORIG=JSON.parse(JSON.stringify(CARD));
+export function applyEdits(map){
+ for(const k of CARDS){const o=ORIG[k.id],e=map&&Object.hasOwn(map,k.id)?map[k.id]:null;for(const x in k)delete k[x];Object.assign(k,JSON.parse(JSON.stringify(o)),e?JSON.parse(JSON.stringify(e)):{});if(e)for(const x of ['kw','fx','t','eq','trap','off','face'])if(!(x in e))delete k[x];k.id=o.id;}
+}
+export const original=id=>JSON.parse(JSON.stringify(ORIG[id]));
+export const TYPES=[C,H,E,T];
+export const FXK={fh:['Daño al héroe rival',10],fa:['Daño a todas las criaturas rivales',6],rdmg:['Daño a una criatura al azar',10],heal:['Curar a tu héroe',12],draw:['Robar cartas',3],en:['Energía extra',3],sh:['Escudo a tus criaturas',1],frz:['Congelar a todas las rivales',1],rfrz:['Congelar a una al azar',1]};
+export const TRK={dmg:['Daño a la criatura',12],fh:['Daño al héroe rival',10],heal:['Curar a tu héroe',12],frz:['Congelarla',1],psn:['Envenenarla',1],cancel:['Anular la acción',1]};
+export const TGK={dmg:['Daño a la criatura elegida',12],frz:['Congelarla',1],psn:['Envenenarla',1]};
+export const TRON={attack:'Cuando te atacan',summon:'Cuando invocan',spell:'Cuando lanzan un hechizo',hero:'Cuando atacan a tu héroe'};
+export const FACES={marco:'Con marco',completa:'Arte completo',limpia:'Solo mi imagen'};
+/* Deja una carta en forma válida pase lo que pase: la usan el Taller y el servidor. */
+export function cleanCard(o){
+ const int=(v,a,b)=>Math.min(b,Math.max(a,Math.round(Number(v))||0)),txt=(v,m)=>String(v??'').replace(/[<>&"`\\\u0000-\u001f]/g,'').trim().slice(0,m);
+ const pick=(x,K)=>{const r={};for(const k in K){const v=int(x?.[k],0,K[k][1]);if(v)r[k]=v;}return r;},some=x=>Object.keys(x).length>0,kws=x=>Array.isArray(x)?Object.keys(KW).filter(w=>x.includes(w)):[];
+ const st=x=>[0,1,2].map(i=>int(x?.[i],0,6)),r={name:txt(o.name,28)||'Sin nombre',el:Object.hasOwn(ELEMENTS,o.el)?o.el:'Arcano',type:TYPES.includes(o.type)?o.type:C,cost:int(o.cost,0,9),rar:int(o.rar,0,3),atk:0,def:0,hp:0,desc:txt(o.desc,120)};
+ if(r.type===C){r.atk=int(o.atk,0,15);r.def=int(o.def,0,10);r.hp=int(o.hp,1,20);const k=kws(o.kw);if(k.length)r.kw=k;}
+ if(r.type===C||r.type===H){const f=pick(o.fx,FXK),u=st(o.fx?.up);if(u.some(Boolean))f.up=u;if(some(f))r.fx=f;}
+ if(r.type===H){const t=pick(o.t,TGK);if(some(t))r.t=t;if(!r.t&&!r.fx)r.fx={fh:1};}
+ if(r.type===E){r.eq={st:st(o.eq?.st)};const k=kws(o.eq?.kw);if(k.length)r.eq.kw=k;if(!k.length&&!r.eq.st.some(Boolean))r.eq.st=[1,0,0];}
+ if(r.type===T){const t=pick(o.trap,TRK);r.trap={on:Object.hasOwn(TRON,o.trap?.on)?o.trap.on:'attack',...(some(t)?t:{dmg:1})};}
+ if(o.off)r.off=1;if(Object.hasOwn(FACES,o.face)&&o.face!=='marco')r.face=o.face;
+ return r;
+}
 export const RAR=['Común','Rara','Épica','Legendaria'];
 export const KW={
  provocacion:{n:'Provocación',i:'⛨',d:'Los rivales deben atacarla antes que a cualquier otro objetivo.'},
@@ -199,7 +227,7 @@ export function rules(k){
  if(f.en)q.push(`+${f.en} energía`);
  if(q.length)o.push((k.type==='Criatura'?'Al invocar: ':'')+cap(q.join(', '),k.type!=='Criatura'));
  if(k.t){const a=[];if(k.t.dmg)a.push(`${k.t.dmg} de daño a una criatura rival`);if(k.t.psn)a.push('la envenena');if(k.t.frz)a.push('la congela');o.push(cap(a.join(' y '),1));}
- if(k.eq)o.push(`Equipa: ${[stat(k.eq.st),...(k.eq.kw||[]).map(w=>KW[w].n)].join(', ')}`);
+ if(k.eq)o.push(`Equipa: ${[stat(k.eq.st),...(k.eq.kw||[]).map(w=>KW[w].n)].filter(Boolean).join(', ')}`);
  if(k.trap){const t=k.trap,a=[];if(t.cancel)a.push('lo anulas');if(t.dmg)a.push(`${t.dmg} de daño a esa criatura`);if(t.frz)a.push('la congelas');if(t.psn)a.push('la envenenas');if(t.fh)a.push(`${t.fh} de daño al héroe rival`);if(t.heal)a.push(`curas ${t.heal}`);
   o.push(`${{attack:'Si te atacan',summon:'Si invocan',spell:'Si lanzan un hechizo',hero:'Si atacan a tu héroe'}[t.on]}: ${a.join(', ')}`);}
  return o.map(x=>x+'.').join(' ');

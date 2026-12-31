@@ -1,1 +1,14 @@
-{"type":"module","private":true,"name":"arcania-tcg"}
+{
+  "name": "arcania-tcg",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "cartas": "python tools/cartas.py",
+    "admin": "node tools/admin.mjs",
+    "version": "node tools/version.mjs",
+    "dev": "wrangler dev --port 8799",
+    "dev:prueba": "wrangler dev --port 8799 --var UMBRAL_API:http://localhost:8797/api/v1 --var UMBRAL_GAME_KEY:ugk_prueba",
+    "deploy": "wrangler d1 migrations apply arcania-db --remote && wrangler deploy",
+    "test": "node test/sim.mjs"
+  }
+}

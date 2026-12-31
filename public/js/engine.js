@@ -156,7 +156,7 @@ export function apply(G,s,m){
   }else{
    ev.push({k:'cast',s,c:k.id,t:m.t});
    if(k.type==='Hechizo'&&spring(G,s,['spell'],null,ev))ev.push({k:'fizz',s});
-   else if(k.t)strike(G,1-s,t,k.t,ev,k.el);
+   else if(k.t){strike(G,1-s,t,k.t,ev,k.el);effect(G,s,k.fx,ev,k.el);}
    else if(k.eq){buff(t,k.eq.st);(k.eq.kw||[]).forEach(w=>grant(t,w));ev.push({k:'buff',s,u:t.u});}
    else effect(G,s,k.fx,ev,k.el);
   }
@@ -250,7 +250,7 @@ export function think(G,s,lv=1){
 }
 /* Mazo temático para la IA. weights = pesos por rareza. */
 export function aiDeck(els,weights,size=20){
- const cards=Object.values(CARD),out=[],cnt={},curve=[0,3,4,4,3,2,2,1,1,0];
+ const cards=Object.values(CARD).filter(k=>!k.off),out=[],cnt={},curve=[0,3,4,4,3,2,2,1,1,0];
  const roll=()=>{let r=Math.random()*weights.reduce((a,b)=>a+b,0);for(let i=0;i<4;i++){r-=weights[i];if(r<=0)return i;}return 0;};
  let guard=0;
  while(out.length<size&&guard++<4000){

@@ -1,13 +1,14 @@
 import * as st from './state.js';
 import {S} from './state.js';
 import {$,ACT,toast,coin,gem,wasHeld} from './ui.js';
-import {initFx,unlock,ambient,sfx} from './fx.js';
+import {initFx,unlock} from './fx.js';
 import {render} from './views.js';
 import {start} from './online.js';
+import {loadEdits} from './taller.js';
 
-st.load();st.clamp();initFx();
+loadEdits();st.load();st.clamp();initFx();
 st.hooks.header=()=>{$('#hc').textContent=S.coins.toLocaleString('es');$('#he').textContent=S.essence.toLocaleString('es');$('#hl').textContent=st.level();$('#hx').style.setProperty('--p',S.xp%100);};
-st.hooks.header();render();ambient('city');start();
+st.hooks.header();render();start();
 document.addEventListener('click',e=>{
  unlock();const b=e.target.closest('[data-a]');if(!b||b.disabled)return;
  if(b.tagName!=='BUTTON'&&e.target.closest('button')&&e.target.closest('button')!==b)return;

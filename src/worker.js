@@ -1,16 +1,13 @@
-import {CARD,HERO} from '../public/js/data.js';
-import {loadPlayer,startMatch} from './rooms.js';
+import {CARD,HERO,cleanCard} from '../public/js/data.js';
+import {umbral,wake,seal,unseal,Down} from './umbral.js';
+import {loadPlayer,startMatch,syncCards} from './rooms.js';
 export {Lobby,Match} from './rooms.js';
 
+const FLAG='arcania.cuenta';
 const now=()=>Date.now(),DAY=864e5,enc=new TextEncoder();
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
 const rand=n=>hex(crypto.getRandomValues(new Uint8Array(n)));
 const sha=async s=>hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
-async function hash(pass,salt){
- const k=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveBits']);
- return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(salt),iterations:100000},k,256));
-}
-const same=(a,b)=>{let d=a.length^b.length;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^(b.charCodeAt(i)||0);return d===0;};
 class Err extends Error{constructor(m,s=400){super(m);this.s=s;}}
 const need=(v,m,s)=>{if(!v)throw new Err(m,s);return v;};
 const json=(o,s=200,h={})=>new Response(JSON.stringify(o),{status:s,headers:{'content-type':'application/json','cache-control':'no-store',...h}});
@@ -25,15 +22,16 @@ function checkSave(d){
  const s=JSON.stringify(d);need(s.length<120000,'Partida demasiado grande.',413);return s;
 }
 export default {
- async fetch(req,env){
+ async fetch(req,env,ctx){
   const url=new URL(req.url),path=url.pathname;
   if(!path.startsWith('/api/'))return env.ASSETS.fetch(req);
   try{
    const o=req.headers.get('origin');
    if(req.method!=='GET'||req.headers.get('upgrade'))need(o===url.origin,'Origen no permitido.',403);
-   return await route(req,env,url,path.slice(5));
+   return await route(req,env,url,path.slice(5),ctx);
   }catch(e){
    if(e instanceof Err)return json({err:e.message},e.s);
+   if(e instanceof Down)return json({err:'UMBRAL no responde ahora mismo. Prueba en un minuto.'},502);
    console.error(e);return json({err:'Error del servidor. Inténtalo de nuevo.'},500);
   }
  }
@@ -43,15 +41,15 @@ async function limit(db,k,max,ms){
  const r=await db.prepare('INSERT INTO attempts(k,n,exp) VALUES(?1,1,?2) ON CONFLICT(k) DO UPDATE SET n=CASE WHEN exp<?3 THEN 1 ELSE n+1 END, exp=CASE WHEN exp<?3 THEN ?2 ELSE exp END RETURNING n').bind(k,t+ms,t).first();
  need(r.n<=max,'Demasiados intentos. Espera unos minutos.',429);
 }
-async function session(db,uid){
+async function session(db,uid,pase){
  const t=rand(32);
- await db.batch([db.prepare('INSERT INTO sessions VALUES(?,?,?)').bind(await sha(t),uid,now()+60*DAY),
+ await db.batch([db.prepare('INSERT INTO sessions(tok,uid,exp,pt) VALUES(?,?,?,?)').bind(await sha(t),uid,now()+60*DAY,await seal(t,pase)),
   db.prepare('DELETE FROM sessions WHERE exp<?').bind(now()),db.prepare('DELETE FROM attempts WHERE exp<?').bind(now())]);
  return cookie(t,60*86400);
 }
-const pub=u=>({name:u.name,avatar:u.avatar,title:u.title,rating:u.rating,wins:u.wins,losses:u.losses,created:u.created});
+const pub=u=>({name:u.name,avatar:u.avatar,title:u.title,rating:u.rating,wins:u.wins,losses:u.losses,created:u.created,...(u.admin?{admin:1}:{})});
 
-async function route(req,env,url,p){
+async function route(req,env,url,p,ctx){
  const db=env.DB,q=(s,...a)=>db.prepare(s).bind(...a),ip=req.headers.get('cf-connecting-ip')||'local';
  let b={};
  if(req.method==='POST'){
@@ -60,40 +58,41 @@ async function route(req,env,url,p){
   try{b=JSON.parse(t);}catch{throw new Err('Formato no válido.');}
   need(b&&typeof b==='object','Formato no válido.');
  }
- const pass=x=>{need(typeof x==='string'&&x.length>=8&&x.length<=100,'La contraseña debe tener entre 8 y 100 caracteres.');return x;};
  const R=req.method+' '+p;
- if(R==='POST register'){
-  need(typeof b.name==='string'&&/^[A-Za-z0-9_]{3,16}$/.test(b.name),'El nombre debe tener de 3 a 16 letras, números o _.');pass(b.pass);
-  await limit(db,'reg'+ip,20,36e5);
-  need(!await q('SELECT 1 FROM users WHERE lc=?',b.name.toLowerCase()).first(),'Ese nombre ya está en uso.',409);
-  const salt=rand(16),code=rand(8);
-  const u=await q('INSERT INTO users(name,lc,salt,pass,rec,created) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *',b.name,b.name.toLowerCase(),salt,await hash(b.pass,salt),await sha(code),now()).first();
-  need(u,'Ese nombre ya está en uso.',409);
-  return json({me:pub(u),code},200,await session(db,u.id));
- }
- if(R==='POST login'||R==='POST recover'){
-  const lc=String(b.name||'').toLowerCase().slice(0,16);
-  await limit(db,'log'+ip+lc,10,6e5);await limit(db,'logip'+ip,60,6e5);
-  const u=await q('SELECT * FROM users WHERE lc=?',lc).first();
-  if(R==='POST login'){
-   const h=await hash(String(b.pass||'').slice(0,100),u?u.salt:'x');
-   need(u&&same(h,u.pass),'Nombre o contraseña incorrectos.',401);
-   return json({me:pub(u)},200,await session(db,u.id));
+ if(R==='GET umbral'){const on=!!env.UMBRAL_GAME_KEY;if(on)ctx.waitUntil(wake(env));return json({on});} // la despierta mientras el jugador escribe
+ if(R==='POST login'){
+  need(env.UMBRAL_GAME_KEY,'Las cuentas todavía no están activadas. Tu partida sigue guardada en este dispositivo.',503);
+  const email=typeof b.email==='string'?b.email.trim().toLowerCase():'';
+  need(email&&email.length<255&&typeof b.pass==='string'&&b.pass&&b.pass.length<=128,'Escribe tu correo y tu contraseña de UMBRAL.');
+  await limit(db,'log'+ip+email,10,6e5);await limit(db,'logip'+ip,60,6e5);
+  const a=await umbral(env,'/auth/token',{body:{email,password:b.pass}});
+  need(a.status!==429,'UMBRAL pide esperar unos minutos antes de volver a intentarlo.',429);
+  need(a.status===200&&a.data.playerToken,'Correo o contraseña de UMBRAL incorrectos, o cuenta sin verificar.',401);
+  const token=a.data.playerToken,st=await umbral(env,'/state',{token}),known=st.data?.flags?.[FLAG],mail=await sha('arcania-correo:'+email);
+  let u=typeof known==='string'&&await q('SELECT * FROM users WHERE link=?',known).first()||await q('SELECT * FROM users WHERE mail=?',mail).first();
+  const base=(String(a.data.username||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,24)||'jugador').padEnd(3,'_');
+  if(u){
+   await q('UPDATE OR IGNORE users SET mail=? WHERE id=?',mail,u.id).run();
+   if(u.name!==base){const r=await q('UPDATE OR IGNORE users SET name=?,lc=? WHERE id=? RETURNING *',base,base.toLowerCase(),u.id).first();u=r||u;}
+  }else for(let n=1;!u&&n<50;n++){
+   const name=n===1?base:base.slice(0,21)+'-'+n;
+   u=await q('INSERT INTO users(name,lc,link,mail,created) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *',name,name.toLowerCase(),rand(16),mail,now()).first()
+    ||await q('SELECT * FROM users WHERE mail=?',mail).first(); // dos entradas a la vez
   }
-  pass(b.pass);
-  need(u&&same(await sha(String(b.code||'').trim().toLowerCase()),u.rec),'Nombre o código incorrectos.',401);
-  const salt=rand(16),code=rand(8);
-  await db.batch([q('UPDATE users SET salt=?,pass=?,rec=? WHERE id=?',salt,await hash(b.pass,salt),await sha(code),u.id),q('DELETE FROM sessions WHERE uid=?',u.id)]);
-  return json({me:pub(u),code},200,await session(db,u.id));
+  need(u,'No se pudo crear tu jugador. Inténtalo de nuevo.',500);
+  if(known!==u.link)await umbral(env,'/flags',{token,body:{key:FLAG,value:u.link}}).catch(()=>{});
+  return json({me:pub(u)},200,await session(db,u.id,token));
  }
+ if(R==='GET cards')return json({cards:await syncCards(env,true)});
  if(R==='GET rank'){
   const r=await q('SELECT name,avatar,title,rating,wins,losses FROM users WHERE wins+losses>0 ORDER BY rating DESC,wins DESC LIMIT 50').all();
   return json({top:r.results});
  }
+ await syncCards(env);
  /* ---- A partir de aquí hace falta sesión ---- */
  const tok=(req.headers.get('cookie')||'').match(/(?:^|;\s*)arc=([0-9a-f]{64})/)?.[1];
  const th=tok&&await sha(tok);
- const me=need(th&&await q('SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.tok=? AND s.exp>?',th,now()).first(),'Inicia sesión.',401);
+ const me=need(th&&await q('SELECT u.*,s.pt FROM sessions s JOIN users u ON u.id=s.uid WHERE s.tok=? AND s.exp>?',th,now()).first(),'Inicia sesión.',401);
  const other=async n=>need(await q('SELECT * FROM users WHERE lc=?',String(n||'').toLowerCase()).first(),'No existe ningún jugador con ese nombre.',404);
  const areFriends=async id=>!!await q('SELECT 1 FROM friends WHERE ok=1 AND ((a=?1 AND b=?2) OR (a=?2 AND b=?1))',me.id,id).first();
  const lp=async id=>{try{return await loadPlayer(env,id);}catch(e){throw new Err(id===me.id?'Necesitas un mazo de 20 cartas guardado en la nube.':'El otro jugador no tiene un mazo listo.');}};
@@ -109,7 +108,7 @@ async function route(req,env,url,p){
  if(R==='POST logout'){await q('DELETE FROM sessions WHERE tok=?',th).run();return json({},200,cookie('',0));}
  if(R==='POST delete'){
   await limit(db,'del'+me.id,10,6e5);
-  need(same(await hash(String(b.pass||'').slice(0,100),me.salt),me.pass),'Contraseña incorrecta.',401);
+  need(String(b.name||'').trim().toLowerCase()===me.lc,'El nombre no coincide.');
   const i=me.id;
   /* Devuelve a los demás las cartas que tuvieran retenidas en ofertas hacia esta cuenta. */
   await db.batch([q("INSERT INTO grants(uid,card,why) SELECT a,give,'Oferta cancelada' FROM trades WHERE b=? AND st='open'",i),
@@ -123,6 +122,24 @@ async function route(req,env,url,p){
   const r=v===0?await q('INSERT INTO saves VALUES(?,?,1,?) ON CONFLICT DO NOTHING',me.id,d,now()).run():await q('UPDATE saves SET data=?,ver=ver+1,updated=? WHERE uid=? AND ver=?',d,now(),me.id,v).run();
   if(!r.meta.changes)return json({err:'conflict'},409);
   return json({ver:v+1});
+ }
+ if(R==='POST logros'){ // lleva a UMBRAL los logros que falten; los que no existan allí se saltan
+  need(Array.isArray(b.ids)&&b.ids.length<=60&&b.ids.every(x=>typeof x==='string'),'Logros no válidos.');
+  if(!me.pt)return json({again:1});
+  await limit(db,'ach'+me.id,30,36e5);
+  const token=await unseal(tok,me.pt),s=await umbral(env,'/state',{token});
+  if(s.status===401){await q('UPDATE sessions SET pt=NULL WHERE tok=?',th).run();return json({again:1});} // entró en otro dispositivo: ese es el que informa
+  need(s.status===200,'UMBRAL pide esperar.',429);
+  const all=new Map(s.data.achievements.map(x=>[x.slug,x])),mine=[...new Set(b.ids)].filter(x=>all.has(x)),done=mine.filter(x=>all.get(x).unlocked);
+  await Promise.all(mine.filter(x=>!all.get(x).unlocked).map(async x=>{if((await umbral(env,'/unlocks',{token,body:{achievement:x}})).status===200)done.push(x);}));
+  return json({done,points:done.reduce((n,x)=>n+(all.get(x).points||0),0)});
+ }
+ if(R==='POST card'){ // Taller: solo la cuenta administradora
+  need(me.admin,'Solo quien administra el juego puede editar cartas.',403);
+  need(Object.hasOwn(CARD,b.id),'Esa carta no existe.',404);
+  if(b.data){need(typeof b.data==='object','Carta no válida.');await q('INSERT INTO cards(id,data,updated) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET data=?2,updated=?3',b.id,JSON.stringify(cleanCard(b.data)),now()).run();}
+  else await q('DELETE FROM cards WHERE id=?',b.id).run();
+  return json({cards:await syncCards(env,true)});
  }
  if(R==='POST profile'){
   need(Object.hasOwn(CARD,b.avatar)||Object.hasOwn(HERO,b.avatar),'Avatar no válido.');
